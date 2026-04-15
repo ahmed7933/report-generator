@@ -1,8 +1,15 @@
 "use client";
 
-import React from "react";
-import { Plus, Trash2, ImageIcon, X } from "lucide-react";
+import React, { useCallback, useRef, useState } from "react";
+import { Plus, Trash2, ImageIcon, X, ClipboardPaste, ChevronDown } from "lucide-react";
 import { Objective } from "@/types";
+
+const OBJECTIVE_PRESETS = [
+  "Leads Form",
+  "Leads Message",
+  "Leads WhatsApp",
+  "Conversion",
+] as const;
 
 interface DataEntryFormProps {
   marketerName: string;
@@ -21,6 +28,10 @@ export default function DataEntryForm({
   objectives,
   setObjectives,
 }: DataEntryFormProps) {
+  // Track which objectives are in "custom" title mode
+  const [customTitleMode, setCustomTitleMode] = useState<Record<string, boolean>>({});
+  const pasteZoneRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
   const addObjective = () => {
     const newObj: Objective = {
       id: crypto.randomUUID(),
@@ -34,6 +45,11 @@ export default function DataEntryForm({
 
   const removeObjective = (id: string) => {
     setObjectives((prev) => prev.filter((o) => o.id !== id));
+    setCustomTitleMode((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
   };
 
   const updateObjective = (
@@ -46,21 +62,65 @@ export default function DataEntryForm({
     );
   };
 
+  const handleTitleSelect = (id: string, value: string) => {
+    if (value === "__custom__") {
+      setCustomTitleMode((prev) => ({ ...prev, [id]: true }));
+      updateObjective(id, "title", "");
+    } else {
+      setCustomTitleMode((prev) => ({ ...prev, [id]: false }));
+      updateObjective(id, "title", value);
+    }
+  };
+
+  const addScreenshotFromBase64 = useCallback(
+    (id: string, base64: string) => {
+      setObjectives((prev) =>
+        prev.map((o) =>
+          o.id === id
+            ? { ...o, screenshots: [...o.screenshots, base64] }
+            : o
+        )
+      );
+    },
+    [setObjectives]
+  );
+
   const addScreenshots = (id: string, files: FileList) => {
     Array.from(files).forEach((file) => {
       const reader = new FileReader();
       reader.onloadend = () => {
-        setObjectives((prev) =>
-          prev.map((o) =>
-            o.id === id
-              ? { ...o, screenshots: [...o.screenshots, reader.result as string] }
-              : o
-          )
-        );
+        addScreenshotFromBase64(id, reader.result as string);
       };
       reader.readAsDataURL(file);
     });
   };
+
+  const handlePaste = useCallback(
+    (id: string, e: React.ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+
+      let hasImage = false;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.type.startsWith("image/")) {
+          hasImage = true;
+          const file = item.getAsFile();
+          if (file) {
+            const reader = new FileReader();
+            reader.onloadend = () => {
+              addScreenshotFromBase64(id, reader.result as string);
+            };
+            reader.readAsDataURL(file);
+          }
+        }
+      }
+      if (hasImage) {
+        e.preventDefault();
+      }
+    },
+    [addScreenshotFromBase64]
+  );
 
   const removeScreenshot = (objId: string, screenshotIndex: number) => {
     setObjectives((prev) =>
@@ -70,6 +130,15 @@ export default function DataEntryForm({
           : o
       )
     );
+  };
+
+  const isCustomTitle = (obj: Objective) => {
+    if (customTitleMode[obj.id]) return true;
+    // If the title doesn't match any preset, it's custom
+    if (obj.title && !OBJECTIVE_PRESETS.includes(obj.title as typeof OBJECTIVE_PRESETS[number])) {
+      return true;
+    }
+    return false;
   };
 
   return (
@@ -178,18 +247,46 @@ export default function DataEntryForm({
                   </button>
                 </div>
 
-                {/* Title */}
-                <input
-                  type="text"
-                  value={obj.title}
-                  onChange={(e) =>
-                    updateObjective(obj.id, "title", e.target.value)
-                  }
-                  placeholder="e.g., Leads + Form"
-                  className="w-full px-3 py-2 rounded-lg bg-input-bg border border-input-border
-                             text-foreground text-sm placeholder:text-muted/60
-                             focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-input-focus"
-                />
+                {/* Title — Dropdown with presets + Custom option */}
+                <div className="space-y-2">
+                  <div className="relative">
+                    <select
+                      value={isCustomTitle(obj) ? "__custom__" : obj.title}
+                      onChange={(e) => handleTitleSelect(obj.id, e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg bg-input-bg border border-input-border
+                                 text-foreground text-sm appearance-none
+                                 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-input-focus
+                                 cursor-pointer"
+                    >
+                      <option value="" disabled>
+                        Select objective type...
+                      </option>
+                      {OBJECTIVE_PRESETS.map((preset) => (
+                        <option key={preset} value={preset}>
+                          {preset}
+                        </option>
+                      ))}
+                      <option value="__custom__">✏️ Custom name...</option>
+                    </select>
+                    <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted pointer-events-none" />
+                  </div>
+
+                  {/* Custom title input — only shown when "Custom" is selected */}
+                  {isCustomTitle(obj) && (
+                    <input
+                      type="text"
+                      value={obj.title}
+                      onChange={(e) =>
+                        updateObjective(obj.id, "title", e.target.value)
+                      }
+                      placeholder="Enter custom objective name..."
+                      autoFocus
+                      className="w-full px-3 py-2 rounded-lg bg-input-bg border border-accent/30
+                                 text-foreground text-sm placeholder:text-muted/60
+                                 focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-input-focus"
+                    />
+                  )}
+                </div>
 
                 {/* Spend & Leads Row */}
                 <div className="grid grid-cols-2 gap-3">
@@ -245,15 +342,16 @@ export default function DataEntryForm({
                   </span>
                 </div>
 
-                {/* Screenshot Upload — supports multiple */}
-                <div>
+                {/* Screenshot Upload + Paste Zone */}
+                <div className="space-y-2">
+                  {/* Upload button */}
                   <label className="file-upload-btn flex items-center gap-2 px-3 py-2 rounded-lg
                                     bg-input-bg border border-input-border text-sm text-muted
                                     hover:text-foreground hover:border-accent/30 cursor-pointer">
                     <ImageIcon className="w-4 h-4 shrink-0" />
                     <span className="truncate">
                       {obj.screenshots.length > 0
-                        ? `${obj.screenshots.length} screenshot${obj.screenshots.length > 1 ? "s" : ""} added — click to add more`
+                        ? `${obj.screenshots.length} screenshot${obj.screenshots.length > 1 ? "s" : ""} — click to add more`
                         : "Upload screenshots"}
                     </span>
                     <input
@@ -265,11 +363,26 @@ export default function DataEntryForm({
                         if (files && files.length > 0) {
                           addScreenshots(obj.id, files);
                         }
-                        // reset so same files can be re-selected
                         e.target.value = "";
                       }}
                     />
                   </label>
+
+                  {/* Paste zone */}
+                  <div
+                    ref={(el) => { pasteZoneRefs.current[obj.id] = el; }}
+                    tabIndex={0}
+                    onPaste={(e) => handlePaste(obj.id, e)}
+                    className="flex items-center justify-center gap-2 px-3 py-3 rounded-lg
+                               border-2 border-dashed border-border text-xs text-muted
+                               hover:border-accent/30 hover:text-accent/70
+                               focus:outline-none focus:border-accent/50 focus:ring-1 focus:ring-accent/20
+                               cursor-pointer select-none"
+                    onClick={() => pasteZoneRefs.current[obj.id]?.focus()}
+                  >
+                    <ClipboardPaste className="w-4 h-4 shrink-0" />
+                    <span>Click here &amp; press Ctrl+V to paste screenshot</span>
+                  </div>
                 </div>
 
                 {/* Screenshot Thumbnails Grid */}
